@@ -29,7 +29,18 @@ export function MessageMedia({
       {meta.url && meta.mime?.startsWith("audio/") ? (
         <audio controls src={meta.url} className="w-full max-w-[240px]" />
       ) : null}
-      {meta.url && !meta.mime?.startsWith("image/") && !meta.mime?.startsWith("audio/") ? (
+      {meta.url && meta.mime?.startsWith("video/") ? (
+        <video controls preload="metadata" src={meta.url} className="max-h-64 max-w-full rounded-lg bg-black" />
+      ) : null}
+      {meta.url && meta.mime?.startsWith("video/") ? (
+        <a href={meta.url} download={meta.filename || "video.mp4"} className="block text-sm underline">
+          Descargar video
+        </a>
+      ) : null}
+      {meta.url &&
+      !meta.mime?.startsWith("image/") &&
+      !meta.mime?.startsWith("audio/") &&
+      !meta.mime?.startsWith("video/") ? (
         <a href={meta.url} target="_blank" rel="noreferrer" className="block text-sm underline">
           {label}
         </a>

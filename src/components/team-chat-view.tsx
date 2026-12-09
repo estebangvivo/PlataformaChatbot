@@ -325,7 +325,7 @@ export function TeamChatView() {
                   <input
                     ref={fileRef}
                     type="file"
-                    accept="image/*,audio/*,application/pdf,.doc,.docx,.xls,.xlsx"
+                    accept="image/*,audio/*,video/mp4,video/3gpp,.mp4,.3gp,application/pdf,.doc,.docx,.xls,.xlsx"
                     className="hidden"
                     onChange={async (event) => {
                       const file = event.target.files?.[0];

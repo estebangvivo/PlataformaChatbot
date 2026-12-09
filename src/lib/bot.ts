@@ -163,7 +163,8 @@ export async function handleInboundWhatsApp(params: {
   if (params.media) {
     const interpreted = await interpretUserMedia(params.media);
     const stored = await savePublicUpload(params.media);
-    const icon = interpreted.kind === "audio" ? "🎙️" : interpreted.kind === "image" ? "📷" : "📄";
+    const icon =
+      interpreted.kind === "audio" ? "🎙️" : interpreted.kind === "image" ? "📷" : interpreted.kind === "video" ? "🎬" : "📄";
     userDisplay = `${icon} ${mediaLabel(interpreted.kind)}\n${interpreted.text}`;
     userText = [params.text.trim(), interpreted.text].filter(Boolean).join("\n");
     userMediaMeta = {

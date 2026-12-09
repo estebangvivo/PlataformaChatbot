@@ -137,7 +137,8 @@ export async function sendWhatsAppMedia(to: string, media: InboundMedia, caption
   }
 
   const kind = mediaKind(media.mime);
-  const type = kind === "image" ? "image" : kind === "audio" ? "audio" : "document";
+  const type =
+    kind === "image" ? "image" : kind === "audio" ? "audio" : kind === "video" ? "video" : "document";
   const payload: Record<string, unknown> = {
     id: uploaded.id,
   };
@@ -240,6 +241,7 @@ export async function parseWhatsAppPayload(body: unknown): Promise<InboundMessag
             audio?: { id?: string; mime_type?: string };
             voice?: { id?: string; mime_type?: string };
             document?: { id?: string; caption?: string; filename?: string; mime_type?: string };
+            video?: { id?: string; caption?: string; mime_type?: string; filename?: string };
             interactive?: {
               type?: string;
               button_reply?: { id?: string; title?: string };
@@ -273,15 +275,20 @@ export async function parseWhatsAppPayload(body: unknown): Promise<InboundMessag
         }
 
         const mediaRef =
-          message.image?.id || message.audio?.id || message.voice?.id || message.document?.id;
+          message.image?.id ||
+          message.audio?.id ||
+          message.voice?.id ||
+          message.video?.id ||
+          message.document?.id;
         if (!mediaRef) continue;
         const media = await downloadWhatsAppMedia(mediaRef);
         if (!media) continue;
-        media.filename = message.document?.filename;
-        media.caption = message.image?.caption || message.document?.caption;
+        media.filename = message.document?.filename || message.video?.filename;
+        media.caption = message.image?.caption || message.document?.caption || message.video?.caption;
         if (message.image?.mime_type) media.mime = message.image.mime_type;
         if (message.audio?.mime_type) media.mime = message.audio.mime_type;
         if (message.voice?.mime_type) media.mime = message.voice.mime_type;
+        if (message.video?.mime_type) media.mime = message.video.mime_type;
         if (message.document?.mime_type) media.mime = message.document.mime_type;
         messages.push({
           from: message.from,

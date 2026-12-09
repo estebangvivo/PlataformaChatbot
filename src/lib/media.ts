@@ -7,9 +7,10 @@ export type InboundMedia = {
   caption?: string;
 };
 
-export function mediaKind(mime: string): "audio" | "image" | "pdf" | "file" {
+export function mediaKind(mime: string): "audio" | "image" | "video" | "pdf" | "file" {
   if (mime.startsWith("audio/") || mime === "audio/ogg" || mime === "audio/mpeg") return "audio";
   if (mime.startsWith("image/")) return "image";
+  if (mime.startsWith("video/")) return "video";
   if (mime === "application/pdf") return "pdf";
   return "file";
 }
@@ -17,6 +18,7 @@ export function mediaKind(mime: string): "audio" | "image" | "pdf" | "file" {
 export function mediaLabel(kind: ReturnType<typeof mediaKind>) {
   if (kind === "audio") return "Audio";
   if (kind === "image") return "Foto";
+  if (kind === "video") return "Video";
   if (kind === "pdf") return "PDF";
   return "Archivo";
 }
@@ -38,6 +40,13 @@ function promptFor(kind: ReturnType<typeof mediaKind>, caption?: string) {
 export async function interpretUserMedia(media: InboundMedia) {
   const kind = mediaKind(media.mime);
   const caption = media.caption?.trim() || "";
+  if (kind === "video") {
+    return {
+      kind,
+      text: caption || "Recibí tu video. Contame de qué se trata o pedí hablar con mesa.",
+      usedModel: false,
+    };
+  }
   if (!(await hasAi())) {
     return {
       kind,

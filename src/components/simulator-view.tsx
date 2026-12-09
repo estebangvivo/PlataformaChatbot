@@ -290,7 +290,7 @@ export function SimulatorView() {
             {messages.length === 0 && !sending ? (
               <div className="mx-auto max-w-md rounded-2xl bg-white/90 p-4 text-center text-sm text-ink/70 shadow-sm">
                 <Smartphone className="mx-auto mb-2 text-pine" size={22} />
-                <p>Escribí, elegí una opción o adjuntá una foto, audio o PDF.</p>
+                <p>Escribí, elegí una opción o adjuntá una foto, audio, video o PDF.</p>
                 <div className="mt-3 flex flex-wrap justify-center gap-2">
                   {MENU_OPTIONS.map((option) => (
                     <button
@@ -398,16 +398,12 @@ export function SimulatorView() {
               <input
                 ref={fileRef}
                 type="file"
-                accept="image/*,audio/*,application/pdf"
+                accept="image/*,audio/*,video/mp4,video/3gpp,.mp4,.3gp,application/pdf"
                 className="hidden"
                 onChange={async (event) => {
                   const file = event.target.files?.[0];
                   event.target.value = "";
                   if (!file) return;
-                  if (file.size > 6 * 1024 * 1024) {
-                    toast.error("El archivo supera 6 MB");
-                    return;
-                  }
                   try {
                     await send(text, await readFileAsMedia(file));
                   } catch (err) {
@@ -421,7 +417,7 @@ export function SimulatorView() {
                 size="icon"
                 disabled={sending}
                 onClick={() => fileRef.current?.click()}
-                title="Adjuntar foto, audio o PDF"
+                title="Adjuntar foto, audio, video o PDF"
               >
                 <Paperclip size={16} />
               </Button>

@@ -17,6 +17,11 @@ function extensionFor(media: InboundMedia) {
   if (media.mime === "image/webp") return ".webp";
   if (media.mime === "image/gif") return ".gif";
   if (media.mime.startsWith("audio/")) return ".ogg";
+  if (media.mime === "video/mp4") return ".mp4";
+  if (media.mime === "video/3gpp") return ".3gp";
+  if (media.mime === "video/webm") return ".webm";
+  if (media.mime === "video/quicktime") return ".mov";
+  if (media.mime.startsWith("video/")) return ".mp4";
   return "";
 }
 
