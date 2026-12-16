@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth";
 import { assignToAgent } from "@/lib/routing";
-import { saveMessage } from "@/lib/bot";
+import { assertCustomerWindow, saveMessage } from "@/lib/bot";
 import { sendWhatsAppText } from "@/lib/whatsapp";
+import { CUSTOMER_WINDOW_ERROR, takeoverNotice } from "@/lib/wa-controls";
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { user, error } = await requireApiUser();
@@ -16,14 +17,21 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const assigned = await assignToAgent(id, body.agentUserId, "derivacion_manual", user.id);
   if (!assigned) return NextResponse.json({ error: "Asesor no encontrado" }, { status: 404 });
 
-  const dept = assigned.agent?.department ?? "Regional 5";
-  const notice = `Te dejo con ${assigned.user.fullName} de ${dept}.`;
+  const notice = takeoverNotice(assigned.user.fullName, assigned.agent?.department);
   await saveMessage({
     conversationId: id,
     senderType: "BOT",
     content: notice,
     metadata: { kind: "assign" },
   });
-  await sendWhatsAppText(assigned.conversation.whatsappPhone, notice);
-  return NextResponse.json({ conversation: assigned.conversation });
+  let warning: string | undefined;
+  if (assigned.conversation.channel !== "simulator") {
+    try {
+      await assertCustomerWindow(assigned.conversation);
+      await sendWhatsAppText(assigned.conversation.whatsappPhone, notice);
+    } catch (err) {
+      warning = err instanceof Error ? err.message : CUSTOMER_WINDOW_ERROR;
+    }
+  }
+  return NextResponse.json({ conversation: assigned.conversation, warning });
 }

@@ -14,6 +14,8 @@ export type ContactProfile = {
   awaiting?: string | null;
   notifyOnAgent?: boolean;
   notifyDepartment?: string | null;
+  lastMenuAt?: string;
+  pendingHandoff?: { reason: string; agentUserId?: string; department?: string } | null;
 };
 
 export const EMPTY_PROFILE: ContactProfile = {

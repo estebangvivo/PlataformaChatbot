@@ -197,7 +197,8 @@ export function SettingsView() {
           <code>.env</code>. El webhook es <code>/api/webhook/whatsapp</code>. Para avisar a un
           agente offline cuando le derivan un chat, cargá su celular en Agentes y una plantilla
           Utility en Meta (<code>WHATSAPP_AGENT_NOTIFY_TEMPLATE</code>, cuerpo con un parámetro: el
-          nombre del matriculado).
+          nombre del matriculado). <code>WHATSAPP_APP_SECRET</code> valida la firma del webhook. Si el
+          matriculado no escribió en 24 horas, el panel avisa antes de mandar un texto libre.
         </p>
         <p>
           <strong>Base de datos:</strong> por defecto SQLite (<code>prisma/dev.db</code>). Para

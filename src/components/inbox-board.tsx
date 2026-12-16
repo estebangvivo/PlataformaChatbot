@@ -161,11 +161,13 @@ export function InboxBoard() {
   async function action(path: string) {
     if (!active) return;
     const res = await fetch(`/api/conversations/${active.id}/${path}`, { method: "POST" });
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      toast.error("No se pudo completar la acción");
+      toast.error(data.error ?? "No se pudo completar la acción");
       return;
     }
-    toast.success("Conversación actualizada");
+    if (data.warning) toast.warning(data.warning);
+    else toast.success("Conversación actualizada");
     await loadOne(active.id);
     await loadList();
   }
@@ -197,11 +199,13 @@ export function InboxBoard() {
       body: JSON.stringify({ agentUserId }),
     });
     setAssigning(false);
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      toast.error("No se pudo derivar");
+      toast.error(data.error ?? "No se pudo derivar");
       return;
     }
-    toast.success("Chat derivado");
+    if (data.warning) toast.warning(data.warning);
+    else toast.success("Chat derivado");
     await loadOne(active.id);
     await loadList();
   }
@@ -218,8 +222,9 @@ export function InboxBoard() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ content, media }),
     });
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      toast.error("No se pudo enviar");
+      toast.error(data.error ?? "No se pudo enviar");
       setDraft(content);
       pendingMedia.current = media;
       setAttachName(media?.filename ?? null);

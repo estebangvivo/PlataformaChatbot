@@ -2,9 +2,17 @@ import { prisma } from "./db";
 import { emitDeskNotify, hub } from "./events";
 import { answerWithRag } from "./rag";
 import { hasAi } from "./ai-providers";
-import { matchRouting, requestHandoff, wantsHuman, listDeskAgents, matchAgentChoice, formatHandoffMessage } from "./routing";
+import { matchRouting, requestHandoff, wantsHuman, listDeskAgents, matchAgentChoice, formatHandoffMessage, pickAgent } from "./routing";
 import { converseWithAi } from "./dialogue";
-import { sendWhatsAppText, sendWhatsAppMenu, sendWhatsAppMedia } from "./whatsapp";
+import { isReengagementError, sendWhatsAppText, sendWhatsAppMenu, sendWhatsAppMedia, type PendingMedia } from "./whatsapp";
+import {
+  CUSTOMER_WINDOW_ERROR,
+  classifyBareMedia,
+  handoffAskMessage,
+  isCustomerWindowOpen,
+  looksLikeOffMenuConversation,
+  menuCooldownActive,
+} from "./wa-controls";
 import { isQueryRelevant, SCOPE_REJECTION } from "./scope";
 import { DESK_EVENT, logDeskEvent } from "./desk-log";
 import { applySurveyReply } from "./survey";
@@ -139,6 +147,22 @@ async function persistProfile(conversationId: string, profile: ContactProfile, e
   });
 }
 
+async function lastUserMessageAt(conversationId: string) {
+  const last = await prisma.message.findFirst({
+    where: { conversationId, senderType: "USER" },
+    orderBy: { timestamp: "desc" },
+    select: { timestamp: true },
+  });
+  return last?.timestamp ?? null;
+}
+
+export async function assertCustomerWindow(conversation: { id: string; channel: string }) {
+  if (conversation.channel === "simulator") return;
+  if (!isCustomerWindowOpen(await lastUserMessageAt(conversation.id))) {
+    throw new Error(CUSTOMER_WINDOW_ERROR);
+  }
+}
+
 export async function handleInboundWhatsApp(params: {
   phone: string;
   name?: string;
@@ -146,6 +170,7 @@ export async function handleInboundWhatsApp(params: {
   whatsappId?: string;
   channel?: "whatsapp" | "simulator";
   media?: InboundMedia;
+  pendingMedia?: PendingMedia;
 }) {
   if (params.channel !== "simulator") {
     const internal = await findInternalAgentPhone(params.phone);
@@ -155,18 +180,58 @@ export async function handleInboundWhatsApp(params: {
     }
   }
 
+  if (params.whatsappId) {
+    const duplicate = await prisma.message.findFirst({ where: { whatsappId: params.whatsappId } });
+    if (duplicate) {
+      return { conversationId: duplicate.conversationId, autoReplied: false, duplicate: true };
+    }
+  }
+
   let conversation = await upsertConversation(params.phone, params.name, params.channel);
 
   let userText = params.text.trim();
   let userDisplay = params.text.trim();
-  let userMediaMeta: { kind: string; mime: string; filename?: string; url?: string } | undefined;
-  if (params.media) {
-    const interpreted = await interpretUserMedia(params.media);
+  let userMediaMeta:
+    | { kind: string; mime?: string; filename?: string; url?: string; pending?: boolean; mediaId?: string }
+    | undefined;
+  let mediaHandoff: ReturnType<typeof classifyBareMedia> | null = null;
+  const incomingMedia = params.media ?? (params.pendingMedia
+    ? {
+        mime: params.pendingMedia.mime || "",
+        filename: params.pendingMedia.filename,
+        caption: params.pendingMedia.caption,
+      }
+    : null);
+  if (incomingMedia) {
+    mediaHandoff = classifyBareMedia({
+      mime: incomingMedia.mime,
+      caption: incomingMedia.caption || params.text,
+      filename: incomingMedia.filename,
+    });
+  }
+  if (params.pendingMedia) {
+    const kind = mediaKind(params.pendingMedia.mime || "");
+    userDisplay = mediaHandoff?.note || `${mediaLabel(kind)} (pendiente de descarga)`;
+    userText = userDisplay;
+    userMediaMeta = {
+      kind: "media",
+      pending: true,
+      mediaId: params.pendingMedia.mediaId,
+      mime: params.pendingMedia.mime,
+      filename: params.pendingMedia.filename,
+    };
+  } else if (params.media) {
     const stored = await savePublicUpload(params.media);
-    const icon =
-      interpreted.kind === "audio" ? "🎙️" : interpreted.kind === "image" ? "📷" : interpreted.kind === "video" ? "🎬" : "📄";
-    userDisplay = `${icon} ${mediaLabel(interpreted.kind)}\n${interpreted.text}`;
-    userText = [params.text.trim(), interpreted.text].filter(Boolean).join("\n");
+    if (mediaHandoff?.handoff) {
+      userDisplay = mediaHandoff.note;
+      userText = mediaHandoff.note;
+    } else {
+      const interpreted = await interpretUserMedia(params.media);
+      const icon =
+        interpreted.kind === "audio" ? "🎙️" : interpreted.kind === "image" ? "📷" : interpreted.kind === "video" ? "🎬" : "📄";
+      userDisplay = `${icon} ${mediaLabel(interpreted.kind)}\n${interpreted.text}`;
+      userText = [params.text.trim(), interpreted.text].filter(Boolean).join("\n");
+    }
     userMediaMeta = {
       kind: "media",
       mime: params.media.mime,
@@ -175,13 +240,23 @@ export async function handleInboundWhatsApp(params: {
     };
   }
 
-  await saveMessage({
-    conversationId: conversation.id,
-    senderType: "USER",
-    content: userDisplay || userText || "(archivo)",
-    whatsappId: params.whatsappId,
-    metadata: userMediaMeta,
-  });
+  try {
+    await saveMessage({
+      conversationId: conversation.id,
+      senderType: "USER",
+      content: userDisplay || userText || "(archivo)",
+      whatsappId: params.whatsappId,
+      metadata: userMediaMeta,
+    });
+  } catch (error) {
+    const unique =
+      typeof error === "object" && error !== null && "code" in error && (error as { code?: string }).code === "P2002";
+    if (params.whatsappId && unique) {
+      const duplicate = await prisma.message.findFirst({ where: { whatsappId: params.whatsappId } });
+      return { conversationId: duplicate?.conversationId ?? conversation.id, autoReplied: false, duplicate: true };
+    }
+    throw error;
+  }
 
   if (conversation.status === "CLOSED" && conversation.surveyStatus === "pending") {
     const survey = await applySurveyReply(conversation.id, userText);
@@ -230,13 +305,48 @@ export async function handleInboundWhatsApp(params: {
       : profile.firstName
     : conversation.userName ?? undefined;
 
-  async function sendHandoff(reason: string, chosenUserId?: string) {
+  async function sendHandoff(
+    reason: string,
+    chosenUserId?: string,
+    opts?: { skipAsk?: boolean; note?: string; department?: string },
+  ) {
+    if (!opts?.skipAsk && profile.awaiting !== "nota_derivacion") {
+      profile.awaiting = "nota_derivacion";
+      profile.pendingHandoff = {
+        reason,
+        agentUserId: chosenUserId,
+        department: opts?.department,
+      };
+      const ask = handoffAskMessage(opts?.department);
+      await persistProfile(conversation.id, profile, { userName: displayName, lastIntent: "pedir_nota" });
+      await saveMessage({
+        conversationId: conversation.id,
+        senderType: "BOT",
+        content: ask,
+        metadata: { kind: "handoff_ask" },
+      });
+      await sendWhatsAppText(params.phone, ask);
+      return false;
+    }
+
+    const department = opts?.department ?? profile.pendingHandoff?.department;
+    let agentUserId = chosenUserId ?? profile.pendingHandoff?.agentUserId;
+    if (!agentUserId && department) {
+      const pickedAgent = await pickAgent(department);
+      agentUserId = pickedAgent?.userId;
+    }
+    if (opts?.note) profile.notes = [...profile.notes, opts.note].slice(-8);
+
     const agents = await listDeskAgents();
-    const picked = chosenUserId
-      ? agents.find((a) => a.userId === chosenUserId) ?? null
-      : matchAgentChoice(userText, agents);
+    const picked = agentUserId
+      ? agents.find((a) => a.userId === agentUserId) ?? null
+      : department
+        ? null
+        : matchAgentChoice(userText, agents);
     const transferable = picked?.online ? picked : null;
     const anyoneOnline = agents.some((a) => a.online);
+    profile.awaiting = transferable ? null : !department && anyoneOnline ? "elegir_asesor" : null;
+    profile.pendingHandoff = null;
 
     if (transferable) {
       await requestHandoff(conversation.id, reason, { agentUserId: transferable.userId });
@@ -247,15 +357,17 @@ export async function handleInboundWhatsApp(params: {
       });
     }
 
-    const reply = formatHandoffMessage(agents, transferable, {
-      unavailable: picked && !picked.online ? picked : null,
-    });
+    const baseReply = department && !transferable
+      ? `Ahora no hay nadie de ${department} en línea. Seguí hablando conmigo y te aviso cuando alguien de esa área se conecte.`
+      : formatHandoffMessage(agents, transferable, {
+          unavailable: picked && !picked.online ? picked : null,
+        });
+    const reply = opts?.note ? `${baseReply}\n\nNota: ${opts.note}` : baseReply;
     await persistProfile(
       conversation.id,
       {
         ...profile,
         unansweredStreak: 0,
-        awaiting: transferable ? null : anyoneOnline ? "elegir_asesor" : null,
       },
       { userName: displayName, lastIntent: reason },
     );
@@ -267,17 +379,19 @@ export async function handleInboundWhatsApp(params: {
     });
     await sendWhatsAppText(params.phone, reply);
     if (!transferable) {
-      await subscribeAgentWait(conversation.id, picked?.department ?? null);
+      await subscribeAgentWait(conversation.id, department ?? picked?.department ?? null);
     }
     return Boolean(transferable);
   }
 
   async function sendMenu() {
+    if (menuCooldownActive(profile.lastMenuAt)) return false;
     const intro =
       params.channel === "simulator"
-        ? `${MENU_INTRO}\n\n${MENU_OPTIONS.map((option) => `• ${option.title}`).join("\n")}`
+        ? `${MENU_INTRO}\n\n${MENU_OPTIONS.map((option, index) => `${index + 1}. ${option.title}`).join("\n")}`
         : MENU_INTRO;
-    await persistProfile(conversation.id, { ...profile, unansweredStreak: 0, awaiting: null }, { userName: displayName, lastIntent: "menu" });
+    profile.lastMenuAt = new Date().toISOString();
+    await persistProfile(conversation.id, { ...profile, unansweredStreak: 0, awaiting: null, lastMenuAt: profile.lastMenuAt }, { userName: displayName, lastIntent: "menu" });
     await saveMessage({
       conversationId: conversation.id,
       senderType: "BOT",
@@ -291,6 +405,26 @@ export async function handleInboundWhatsApp(params: {
       where: { id: conversation.id },
       data: { status: "BOT", botEnabled: true, lastIntent: "menu" },
     });
+    return true;
+  }
+
+  if (profile.awaiting === "nota_derivacion" && profile.pendingHandoff && !params.media && !params.pendingMedia) {
+    const pending = profile.pendingHandoff;
+    const handed = await sendHandoff(pending.reason, pending.agentUserId, {
+      skipAsk: true,
+      note: userText,
+      department: pending.department,
+    });
+    return { conversationId: conversation.id, autoReplied: true, handoff: handed };
+  }
+
+  if (mediaHandoff?.handoff) {
+    const handed = await sendHandoff("archivo", undefined, {
+      skipAsk: true,
+      note: mediaHandoff.note,
+      department: mediaHandoff.department,
+    });
+    return { conversationId: conversation.id, autoReplied: true, handoff: handed };
   }
 
   const menuChoice = resolveMenuChoice(userText);
@@ -306,16 +440,28 @@ export async function handleInboundWhatsApp(params: {
     where: { conversationId: conversation.id, senderType: "USER" },
   });
   const asksMenu = /^(menu|menú|opciones|inicio)$/i.test(userText.trim());
-  if (!params.media && (asksMenu || (userCount <= 1 && isOnlyGreeting(userText) && !menuChoice))) {
-    await sendMenu();
-    return { conversationId: conversation.id, autoReplied: true, menu: true };
+  const greetingMenu = userCount <= 1 && isOnlyGreeting(userText) && !menuChoice;
+  if (!params.media && !params.pendingMedia && (asksMenu || greetingMenu) && !looksLikeOffMenuConversation(userText)) {
+    const sent = await sendMenu();
+    if (sent) return { conversationId: conversation.id, autoReplied: true, menu: true };
+    if (asksMenu || greetingMenu) {
+      const hint = "El menú ya te lo envié. Elegí una opción (1 a 4) o escribí tu consulta.";
+      await saveMessage({
+        conversationId: conversation.id,
+        senderType: "BOT",
+        content: hint,
+        metadata: { kind: "menu_cooldown" },
+      });
+      await sendWhatsAppText(params.phone, hint);
+      return { conversationId: conversation.id, autoReplied: true, menu: false };
+    }
   }
 
   if (profile.awaiting === "elegir_asesor") {
     const agents = await listDeskAgents();
     const picked = matchAgentChoice(userText, agents);
     if (picked) {
-      const handed = await sendHandoff("solicitud_humana", picked.userId);
+      const handed = await sendHandoff("solicitud_humana", picked.userId, { skipAsk: true });
       return { conversationId: conversation.id, autoReplied: true, handoff: handed };
     }
   }
@@ -488,6 +634,9 @@ export async function sendAgentReply(params: {
     where: { id: params.conversationId },
   });
   if (!conversation) throw new Error("Conversación no encontrada");
+  if (conversation.channel !== "simulator") {
+    await assertCustomerWindow(conversation);
+  }
 
   const caption = params.text.trim();
   let content = caption;
@@ -503,10 +652,20 @@ export async function sendAgentReply(params: {
       url: stored.url,
     };
     if (conversation.channel !== "simulator") {
-      await sendWhatsAppMedia(conversation.whatsappPhone, params.media, caption || undefined);
+      try {
+        await sendWhatsAppMedia(conversation.whatsappPhone, params.media, caption || undefined);
+      } catch (error) {
+        if (isReengagementError(error)) throw new Error(CUSTOMER_WINDOW_ERROR);
+        throw error;
+      }
     }
   } else if (conversation.channel !== "simulator") {
-    await sendWhatsAppText(conversation.whatsappPhone, caption);
+    try {
+      await sendWhatsAppText(conversation.whatsappPhone, caption);
+    } catch (error) {
+      if (isReengagementError(error)) throw new Error(CUSTOMER_WINDOW_ERROR);
+      throw error;
+    }
   }
 
   return saveMessage({

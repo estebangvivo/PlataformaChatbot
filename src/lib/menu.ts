@@ -36,6 +36,10 @@ export const MENU_INTRO =
 
 export function resolveMenuChoice(text: string) {
   const n = normalizeText(text).replace(/[¿?]/g, "").trim();
+  if (/^[1-9]$/.test(n)) {
+    const index = Number(n) - 1;
+    if (index >= 0 && index < MENU_OPTIONS.length) return MENU_OPTIONS[index];
+  }
   const hit = MENU_OPTIONS.find((option) => {
     const title = normalizeText(option.title);
     const id = normalizeText(option.id);

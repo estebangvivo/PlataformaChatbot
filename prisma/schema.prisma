@@ -126,7 +126,7 @@ model Message {
   agentId        String?  @map("agent_id")
   content        String
   timestamp      DateTime @default(now())
-  whatsappId     String?  @map("whatsapp_id")
+  whatsappId     String?  @unique @map("whatsapp_id")
   metadata       String?
 
   conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)

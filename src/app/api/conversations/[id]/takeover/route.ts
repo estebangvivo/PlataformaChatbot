@@ -2,9 +2,10 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireApiUser } from "@/lib/auth";
 import { hub } from "@/lib/events";
-import { saveMessage } from "@/lib/bot";
+import { assertCustomerWindow, saveMessage } from "@/lib/bot";
 import { sendWhatsAppText } from "@/lib/whatsapp";
 import { DESK_EVENT, logDeskEvent } from "@/lib/desk-log";
+import { CUSTOMER_WINDOW_ERROR, takeoverNotice } from "@/lib/wa-controls";
 
 export async function POST(_: Request, { params }: { params: Promise<{ id: string }> }) {
   const { user, error } = await requireApiUser();
@@ -34,14 +35,26 @@ export async function POST(_: Request, { params }: { params: Promise<{ id: strin
     source: "agent",
   });
 
-  const notice = `${user.fullName} tomó el control de este chat. El bot queda en pausa.`;
+  const agent = await prisma.user.findUnique({
+    where: { id: user.id },
+    include: { agentProfile: true },
+  });
+  const notice = takeoverNotice(agent?.fullName ?? user.fullName, agent?.agentProfile?.department);
   await saveMessage({
     conversationId: id,
     senderType: "BOT",
     content: notice,
     metadata: { kind: "takeover" },
   });
-  await sendWhatsAppText(conversation.whatsappPhone, `Te está atendiendo ${user.fullName} de Regional 5.`);
+  let warning: string | undefined;
+  if (conversation.channel !== "simulator") {
+    try {
+      await assertCustomerWindow(conversation);
+      await sendWhatsAppText(conversation.whatsappPhone, notice);
+    } catch (err) {
+      warning = err instanceof Error ? err.message : CUSTOMER_WINDOW_ERROR;
+    }
+  }
   hub.emitEvent({ type: "conversation.assigned", payload: conversation });
-  return NextResponse.json({ conversation });
+  return NextResponse.json({ conversation, warning });
 }

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { parseWhatsAppPayload } from "@/lib/whatsapp";
 import { handleInboundWhatsApp } from "@/lib/bot";
+import { markWhatsAppRead, parseWhatsAppPayload, verifyWebhookSignature } from "@/lib/whatsapp";
 
 export async function GET(request: NextRequest) {
   const mode = request.nextUrl.searchParams.get("hub.mode");
@@ -13,11 +13,25 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const body = await request.json().catch(() => null);
+  const raw = await request.text();
+  const secret = process.env.WHATSAPP_APP_SECRET?.trim();
+  if (secret && !verifyWebhookSignature(raw, request.headers.get("x-hub-signature-256"), secret)) {
+    return NextResponse.json({ error: "Firma inválida" }, { status: 403 });
+  }
+
+  let body: unknown = null;
+  try {
+    body = raw ? JSON.parse(raw) : null;
+  } catch {
+    body = null;
+  }
   if (!body) return NextResponse.json({ ok: true });
 
   const inbound = await parseWhatsAppPayload(body);
   for (const message of inbound) {
+    if (message.whatsappId) {
+      void markWhatsAppRead(message.whatsappId);
+    }
     await handleInboundWhatsApp({
       phone: message.from,
       name: message.name,
@@ -25,6 +39,7 @@ export async function POST(request: NextRequest) {
       whatsappId: message.whatsappId,
       channel: "whatsapp",
       media: message.media,
+      pendingMedia: message.pendingMedia,
     });
   }
 

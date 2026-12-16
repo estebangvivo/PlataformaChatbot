@@ -1,7 +1,15 @@
 const GRAPH = "https://graph.facebook.com/v21.0";
 
+import { createHmac, timingSafeEqual } from "crypto";
 import { MENU_INTRO, MENU_OPTIONS } from "./menu";
 import { mediaKind, type InboundMedia } from "./media";
+
+export type PendingMedia = {
+  mediaId: string;
+  mime?: string;
+  filename?: string;
+  caption?: string;
+};
 
 export type InboundMessage = {
   from: string;
@@ -9,10 +17,52 @@ export type InboundMessage = {
   text: string;
   whatsappId?: string;
   media?: InboundMedia;
+  pendingMedia?: PendingMedia;
 };
 
 export function isWhatsAppConfigured() {
   return Boolean(process.env.WHATSAPP_ACCESS_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID);
+}
+
+export function verifyWebhookSignature(rawBody: string, header: string | null, secret: string) {
+  if (!header?.startsWith("sha256=")) return false;
+  const expected = createHmac("sha256", secret).update(rawBody).digest("hex");
+  const received = header.slice("sha256=".length);
+  const a = Buffer.from(expected);
+  const b = Buffer.from(received);
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
+export function isReengagementError(error: unknown) {
+  const text = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  return (
+    text.includes("131047") ||
+    text.includes("(#470)") ||
+    text.includes("re-engagement") ||
+    text.includes("24 hour") ||
+    text.includes("customer care window")
+  );
+}
+
+export async function markWhatsAppRead(messageId: string) {
+  if (!isWhatsAppConfigured() || !messageId) return;
+  const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID!;
+  const res = await fetch(`${GRAPH}/${phoneId}/messages`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${process.env.WHATSAPP_ACCESS_TOKEN}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      messaging_product: "whatsapp",
+      status: "read",
+      message_id: messageId,
+    }),
+  });
+  if (!res.ok) {
+    console.warn("[r5] no se pudo marcar como leído", messageId, await res.text());
+  }
 }
 
 export function normalizeWhatsAppPhone(raw: string) {
@@ -281,15 +331,28 @@ export async function parseWhatsAppPayload(body: unknown): Promise<InboundMessag
           message.video?.id ||
           message.document?.id;
         if (!mediaRef) continue;
+        const filename = message.document?.filename || message.video?.filename;
+        const caption = message.image?.caption || message.document?.caption || message.video?.caption;
+        const mime =
+          message.image?.mime_type ||
+          message.audio?.mime_type ||
+          message.voice?.mime_type ||
+          message.video?.mime_type ||
+          message.document?.mime_type;
         const media = await downloadWhatsAppMedia(mediaRef);
-        if (!media) continue;
-        media.filename = message.document?.filename || message.video?.filename;
-        media.caption = message.image?.caption || message.document?.caption || message.video?.caption;
-        if (message.image?.mime_type) media.mime = message.image.mime_type;
-        if (message.audio?.mime_type) media.mime = message.audio.mime_type;
-        if (message.voice?.mime_type) media.mime = message.voice.mime_type;
-        if (message.video?.mime_type) media.mime = message.video.mime_type;
-        if (message.document?.mime_type) media.mime = message.document.mime_type;
+        if (!media) {
+          messages.push({
+            from: message.from,
+            name,
+            text: caption || "",
+            whatsappId: message.id,
+            pendingMedia: { mediaId: mediaRef, mime, filename, caption },
+          });
+          continue;
+        }
+        media.filename = filename;
+        media.caption = caption;
+        if (mime) media.mime = mime;
         messages.push({
           from: message.from,
           name,

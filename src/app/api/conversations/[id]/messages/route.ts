@@ -14,11 +14,17 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     return NextResponse.json({ error: "Mensaje vacío" }, { status: 400 });
   }
 
-  const message = await sendAgentReply({
-    conversationId: id,
-    agentId: user.id,
-    text: body.content?.trim() ?? "",
-    media: body.media,
-  });
-  return NextResponse.json({ message });
+  try {
+    const message = await sendAgentReply({
+      conversationId: id,
+      agentId: user.id,
+      text: body.content?.trim() ?? "",
+      media: body.media,
+    });
+    return NextResponse.json({ message });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "No se pudo enviar";
+    const status = message.includes("24 horas") ? 409 : 400;
+    return NextResponse.json({ error: message }, { status });
+  }
 }

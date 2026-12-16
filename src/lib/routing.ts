@@ -4,6 +4,7 @@ import { parseHours, isWithinHours } from "./hours";
 import { emitDeskNotify, hub } from "./events";
 import { DESK_EVENT, logDeskEvent } from "./desk-log";
 import { notifyAgentByWhatsApp } from "./agent-notify";
+import { takeoverNotice } from "./wa-controls";
 
 type Rule = {
   id: string;
@@ -99,7 +100,7 @@ export function formatHandoffMessage(
     "Seguí hablando conmigo y te ayudo. Te aviso cuando alguien de mesa se conecte.";
 
   if (assigned?.online) {
-    return `Te dejo con ${assigned.fullName} de ${assigned.department}. En un rato te escriben por acá.`;
+    return takeoverNotice(assigned.fullName, assigned.department);
   }
 
   const unavailable = opts?.unavailable ?? (assigned && !assigned.online ? assigned : null);

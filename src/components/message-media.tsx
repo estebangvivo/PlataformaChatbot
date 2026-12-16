@@ -5,6 +5,7 @@ type MediaMeta = {
   mime?: string;
   url?: string;
   filename?: string;
+  pending?: boolean;
 };
 
 export function MessageMedia({
@@ -20,6 +21,14 @@ export function MessageMedia({
   }
 
   const label = meta.filename || content || "Archivo";
+  if (meta.pending && !meta.url) {
+    return (
+      <div className="space-y-1">
+        <p className="whitespace-pre-wrap">{content}</p>
+        <p className="text-xs opacity-70">El archivo no se pudo bajar. Se reintenta al abrir el chat.</p>
+      </div>
+    );
+  }
   return (
     <div className="space-y-2">
       {meta.url && meta.mime?.startsWith("image/") ? (
