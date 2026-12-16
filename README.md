@@ -22,16 +22,9 @@ npm run dev
 
 Abrí [http://localhost:3000](http://localhost:3000)
 
-### Usuarios de prueba
+### Usuarios iniciales
 
-| Rol | Email | Contraseña |
-| --- | --- | --- |
-| SuperAdmin | superadmin@regional5.local | Regional5Admin! |
-| Tesorería | tesoreria@regional5.local | Agente123! |
-| Matriculación | matriculacion@regional5.local | Agente123! |
-| Legales | legales@regional5.local | Agente123! |
-| Tramitación | tramites@regional5.local | Agente123! |
-| Consultas Generales | generales@regional5.local | Agente123! |
+El seed crea `superadmin@regional5.local` y los agentes `@regional5.local` (tesorería, matriculación, legales, trámites y consultas). Las claves salen de `SEED_ADMIN_PASSWORD` y `SEED_AGENT_PASSWORD`. No van en el repositorio.
 
 ## Cómo probar el bot sin Meta
 
@@ -65,6 +58,27 @@ DATABASE_URL="file:./dev.db"
 - **Agentes:** área, horarios Lun–Vie 8–14 (editable) y keywords.
 - **Enrutamiento:** reglas de intención → departamento + round robin por última asignación.
 - **Conocimiento:** seed institucional + botón para re-scrapear el sitio.
+
+## Puesta en marcha
+
+Un solo proceso de Node, con disco persistente para la base y los archivos.
+
+```bash
+docker compose up -d --build
+```
+
+`docker-compose.yml` guarda SQLite en el volumen `r5-data` y los adjuntos en `r5-uploads`. Antes de levantarlo, en `.env`:
+
+- `AUTH_SECRET` largo
+- `APP_URL` con la dirección pública https del panel (los enlaces de recupero de clave y Google Calendar salen de ahí)
+- `SEED_ADMIN_PASSWORD` y `SEED_AGENT_PASSWORD` (solo si la base está vacía)
+- WhatsApp: `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`
+- Aviso al agente offline: `WHATSAPP_AGENT_NOTIFY_TEMPLATE` (plantilla Utility de Meta, un parámetro con el nombre) y el celular real en Agentes
+- Correo de “olvidé mi contraseña”: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`
+
+El webhook de Meta es `https://tu-dominio/api/webhook/whatsapp` y tiene que recibir texto, imagen, audio, video y documentos. La sincronización de regional5.com.ar corre dentro del mismo proceso, a las 3:00 de Córdoba.
+
+Respaldo: copiar el archivo SQLite del volumen y la carpeta de `uploads`.
 
 ## PostgreSQL / Supabase
 

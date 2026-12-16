@@ -4,6 +4,14 @@ import { DEPARTMENTS } from "../src/lib/constants";
 
 const prisma = new PrismaClient();
 
+function seedPassword(name: string) {
+  const value = process.env[name]?.trim() ?? "";
+  if (value.length < 8) {
+    throw new Error(`Definí ${name} en el entorno antes de sembrar (mínimo 8 caracteres).`);
+  }
+  return value;
+}
+
 const hours = JSON.stringify({
   days: [1, 2, 3, 4, 5],
   start: "08:00",
@@ -213,7 +221,7 @@ async function main() {
   const admin = await prisma.user.create({
     data: {
       email: "superadmin@regional5.local",
-      passwordHash: await bcrypt.hash("Regional5Admin!", 10),
+      passwordHash: await bcrypt.hash(seedPassword("SEED_ADMIN_PASSWORD"), 10),
       role: "SUPERADMIN",
       roleId: superadminRole.id,
       fullName: "Super Admin R5",
@@ -258,7 +266,7 @@ async function main() {
     const user = await prisma.user.create({
       data: {
         email: agent.email,
-        passwordHash: await bcrypt.hash("Agente123!", 10),
+        passwordHash: await bcrypt.hash(seedPassword("SEED_AGENT_PASSWORD"), 10),
         role: "AGENT",
         roleId: agentRole.id,
         fullName: agent.fullName,
@@ -378,8 +386,8 @@ async function main() {
   });
 
   console.log("Seed OK");
-  console.log("SuperAdmin:", admin.email, "/ Regional5Admin!");
-  console.log("Agentes: * @regional5.local / Agente123!");
+  console.log("SuperAdmin:", admin.email);
+  console.log("Agentes: cuentas @regional5.local");
   console.log("Conversación demo:", demo.whatsappPhone);
 }
 

@@ -1,0 +1,11 @@
+node_modules
+.next
+.git
+presentacion
+public/uploads
+prisma/dev.db
+prisma/dev.db-*
+.env
+.env.*
+credenciales-iniciales.txt
+*.md

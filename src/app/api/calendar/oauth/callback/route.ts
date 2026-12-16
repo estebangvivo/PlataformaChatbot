@@ -4,7 +4,7 @@ import { requireApiAdmin } from "@/lib/auth";
 import { exchangeGoogleCode } from "@/lib/google-calendar";
 
 function originOf(request: Request) {
-  return process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "") || new URL(request.url).origin;
+  return (process.env.APP_URL || process.env.NEXT_PUBLIC_APP_URL)?.replace(/\/$/, "") || new URL(request.url).origin;
 }
 
 export async function GET(request: Request) {
